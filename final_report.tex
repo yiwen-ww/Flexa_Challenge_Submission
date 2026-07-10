@@ -1,0 +1,227 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb, graphicx, booktabs, float}
+\usepackage{microtype} % 提升文本两端对齐的排版质量
+\usepackage[colorlinks=true, linkcolor=blue, citecolor=blue, urlcolor=blue]{hyperref}
+
+\title{Flexa Data Science Challenge: Comprehensive Technical Report}
+\author{Yiwen Wang}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+\newpage
+
+\section{Executive Summary}
+This project delivers an automated pipeline for energy asset management, covering net energy forecasting and battery arbitrage optimization. All results, metrics, and visualizations are programmatically derived from raw data stored in \texttt{data/} and processed into the \texttt{outputs/} directory. The pipeline is designed for auditability, where every reported figure is reproducible via the central orchestration script \texttt{run\_all.py}.
+
+%%%%%%%%%%%%%% Project Framework
+\section{Codebase Architecture \& Module Documentation}
+This section details the functional architecture of the project's two primary modules: the energy forecasting engine and the battery optimization framework.
+
+\subsection{Task 1: Forecasting Module (\texttt{task1\_forecasting})}
+The objective of this module is to predict the net energy balance (production minus consumption) for 16 (actual 14) distinct household pools.
+
+\begin{itemize}
+    \item \textbf{data\_loader.py}: Handles ingestion of raw time series measurements (\texttt{1\_measurements.csv}) and meteorological data (\texttt{1\_weather.csv}). It performs initial cleaning, timestamp alignment, and separates data into training (Sept 2021 – Dec 2022) and test sets (Jan 2023 – May 2023).
+    \item \textbf{feature\_engineering.py}: Extracts temporal features (e.g., hour of day, day of week, seasonality) and correlates them with weather variables such as solar radiation, cloud cover, and temperature to enhance model predictive power.
+    \item \textbf{models.py}: Defines the machine learning architecture. It encompasses the model definitions, hyperparameter configurations, and objective functions tailored for energy time series regression.
+    \item \textbf{model\_selection.py}: Orchestrates the evaluation of multiple candidate models. It employs cross-validation strategies to ensure robust performance on the training set.
+    \item \textbf{pipeline.py}: Serves as the execution bridge, chaining data preprocessing, feature transformation, and inference steps.
+    \item \textbf{task1\_main.py}: The entry point for the forecasting task. It computes the final MAE (Mean Absolute Error) on the test set and exports predictions for downstream analysis.
+\end{itemize}
+
+\subsubsection*{Technical Implementation Details}
+\begin{itemize}
+    \item \textbf{Robust Data Pipeline}: The \texttt{DataQualityReport} utility ensures strict adherence to data standards, explicitly auditing timezone consistency and flagging anomalies (e.g., negative production) before training.
+    \item \textbf{Leakage-Safe Feature Engineering}: All autoregressive lags and rolling windows are computed using global \texttt{shift()} operations, strictly preventing future-data leakage during test-set evaluation. Periodic temporal features are transformed using sinusoidal encoding to preserve cyclical continuity.
+    \item \textbf{Methodologically Sound Model Selection}: We avoid overfitting by implementing a chronological tail-split validation strategy. The champion model is selected solely on validation MAE, keeping the test set isolated until the final reporting stage.
+    \item \textbf{Metric Strategy}: We utilize MAE as the primary performance indicator to avoid the mathematical instability associated with percentage-based errors (e.g., sMAPE) in scenarios where net-energy values fluctuate around zero.
+\end{itemize}
+
+\subsection{Task 2: Optimization Module (\texttt{task2\_optimization})}
+This module implements a rigorous optimization framework for battery arbitrage.
+
+\begin{itemize}
+    \item \textbf{data\_loader.py}: Implements robust EET/EEST timezone auditing. It explicitly handles DST transitions (23-hour or 25-hour market days) to ensure per-day optimization boundaries are physically correct.
+    \item \textbf{battery.py}: A value-object modeling physical constraints, supporting configurable round-trip efficiency (RTE) to move beyond idealized 100\% assumptions.
+    \item \textbf{optimizer.py}: Houses the solver engine. It employs a \textbf{dual-solver strategy}:
+        \begin{itemize}
+            \item \textbf{LP Solver}: Used for 100\% efficiency, maximizing speed.
+            \item \textbf{MILP Solver}: Automatically triggered for RTE $< 1.0$. It uses binary variables to structurally forbid simultaneous charging/discharging, preventing mathematical "virtual cycling" loopholes.
+        \end{itemize}
+    \item \textbf{PortfolioOptimizer}: Executes the daily loop while maintaining an optimality gatekeeper. It mandates a rigorous check on solver status, preventing the aggregation of revenue totals if solver failures exceed a predefined fraction of the history.
+    \item \textbf{reporting.py}: An automated artifact-aggregator that compiles financial metrics, operational profiles, and sensitivity analysis into executive Markdown reports without duplicating rendering logic.
+\end{itemize}
+
+%%%%%%%%%%%%%% Assumptions and Limitations
+\section{Assumptions \& Limitations}
+To ensure transparency and facilitate proper model governance, we explicitly document the underlying assumptions and constraints inherent in our forecasting and optimization frameworks.
+
+\subsection{Forecasting Model (Task 1)}
+\begin{itemize}
+    \item \textbf{Stationarity Assumption}: The model assumes that the statistical relationship between weather features and net energy (e.g., PV yield vs. solar irradiance) remains stable across the forecast horizon. Regime shifts not captured in the training data (e.g., structural changes in consumption behavior) may induce forecast bias.
+    \item \textbf{Feature Causality}: We assume the provided weather forecasts are unbiased proxies for realized weather. Any systemic errors in the input weather forecast propagate directly into the net-energy estimate.
+    \item \textbf{Metric Selection}: We rely on MAE to assess predictive accuracy. While this ensures robustness against outliers and zero-value volatility, it does not penalize large individual tail-risk errors as aggressively as MSE or RMSE-based objectives.
+\end{itemize}
+
+\subsection{Optimization Framework (Task 2)}\label{sec:limits_task2}
+\begin{itemize}
+    \item \textbf{Efficiency Modelling}: The primary configuration assumes an idealized 100\% Round-Trip Efficiency (RTE). While a sensitivity run (90\% RTE) is provided to demonstrate solver adaptability, the baseline results should be interpreted as theoretical upper bounds of revenue potential.
+    \item \textbf{Battery Constraints}: The model assumes a "perfect" battery with zero cycle degradation costs. In a live production environment, the revenue figures must be net of the implicit "cost of cycling" (depreciation) to represent true economic value.
+    \item \textbf{Temporal Boundaries}: Optimization is performed on a per-calendar-day basis. We assume the market day strictly follows the local EET/EEST calendar. The model forces a zero State-of-Charge (SoC) constraint at the end of every local day, which may exclude complex inter-day arbitrage opportunities that could exist in a multi-day look-ahead horizon.
+    \item \textbf{Solver Optimality}: We implement a gatekeeper mechanism that aborts the pipeline if the number of non-optimal solver outcomes exceeds a predefined tolerance, ensuring that the aggregated revenue is not distorted by silent solver failures.
+\end{itemize}
+
+%%%%%%%%%%%%%% Project Infrastructure
+\section{Project Infrastructure and Execution Framework}
+To ensure reproducibility, robustness, and auditability, the project includes several auxiliary modules for environment management, cross-task coordination, and data integrity verification.
+
+\subsection{Shared Utilities and Data Integrity}
+\begin{itemize}
+    \item \textbf{common/timezone\_utils.py}: A critical utility for time series data. It performs automated audits to detect whether timestamps are truly UTC or mislabeled local time. It specifically identifies Daylight Saving Time (DST) gaps and overlaps, ensuring that day-boundary-sensitive operations (like Task 2's daily battery optimization) remain physically accurate.
+    \item \textbf{tests/test\_timezone\_utils.py}: Unit testing suite providing regression checks for the timezone utility. It verifies the logic against synthetic edge cases, such as DST spring-forward gaps and fallback overlaps.
+\end{itemize}
+
+\subsection{Orchestration and Reporting}
+\begin{itemize}
+    \item \textbf{run\_all.py}: The unified pipeline controller. It enforces a strict sequential execution (Task 1 $\rightarrow$ Task 2 $\rightarrow$ Executive Reporting), including error trapping and logging to prevent partial or corrupted execution cycles.
+    \item \textbf{executive\_report.py}: The automation engine for stakeholder communication. It dynamically synthesizes results from both tasks into a professional Markdown report. By linking directly to pre-generated CSVs and plots, it eliminates the risk of manual data entry errors.
+\end{itemize}
+
+\subsection{Configuration and Documentation}
+\begin{itemize}
+    \item \textbf{requirements.txt}: Defines the project's dependency stack, ensuring consistent environments across different deployment targets.
+    \item \textbf{README.md}: Serves as the primary onboarding document, detailing the architectural philosophy, how to bootstrap the environment, and the structure of the generated \texttt{outputs/} directory.
+\end{itemize}
+
+
+%%%%%%%%%%%%%% Task 1 report
+\section{Quantitative Methodology: Forecasting (Task 1)}
+As a Senior Quant, our approach to net-energy forecasting transitions from a purely predictive task to a quantitative risk-aware framework. The methodology prioritizes structural integrity, temporal consistency, and the mitigation of data-snooping biases.
+
+\subsection{Forecasting Architecture and Theoretical Underpinnings}
+Our forecasting engine is built upon a modular pipeline architecture, enforcing a clean separation between data hygiene, feature construction, and inference.
+
+\begin{itemize}
+    \item \textbf{Data Hygiene \& Quality Gatekeeping}: Given the high sensitivity of energy time series to DST transitions and localized reporting errors, we implemented a \texttt{DataQualityReport} utility. This serves as an automated internal audit, ensuring time series stationarity and auditing timezone consistency (EET/EEST vs. UTC) before feature transformation.
+    \item \textbf{Leakage-Safe Feature Engineering}: Consistent with quantitative backtesting standards, we strictly enforce temporal causality. All autoregressive lag features and rolling window statistics are computed via global \texttt{shift()} operations over a chronologically sorted panel. This ensures that the information set $\mathcal{F}_t$ used for predicting at time $t$ contains only data realizations up to time $t-\epsilon$, thereby eliminating look-ahead bias.
+    \item \textbf{Stochastic Modeling Strategy}: We deploy a hierarchical ensemble, ranging from a seasonal naive baseline (providing the fundamental periodicity $\mathbb{E}[y_{t+h} | y_t, y_{t-168}]$) to an expressive LightGBM gradient-boosting regressor. The latter captures non-linear conditional dependencies between meteorological drivers—such as solar irradiance and cloud cover—and net energy production.
+\end{itemize}
+
+\subsection{Validation Protocol: Addressing Data Snooping}
+To maintain the integrity of our generalization error estimates, we eschew traditional cross-validation in favor of a \textbf{Chronological Tail-Split Validation} strategy:
+\begin{equation}
+    \mathcal{T}_{train} = \{t_0, \dots, t_{val}\}, \quad \mathcal{T}_{val} = \{t_{val+1}, \dots, t_{end\_train}\}, \quad \mathcal{T}_{test} = \{t_{end\_train+1}, \dots, t_T\}
+\end{equation}
+The model champion is selected based exclusively on the validation slice performance. The test set remains isolated throughout the entire model selection and hyperparameter optimization process, ensuring that the final MAE represents an unbiased estimate of the model's out-of-sample (OOS) performance. 
+
+\subsection{Metrics and Risk Assessment}
+We utilize Mean Absolute Error (MAE) as our primary metric to ensure mathematical stability, specifically avoiding percentage-based metrics (e.g., sMAPE) which exhibit pathological behavior near zero-values—a common feature in net-energy distributions. By tracking bias-mean error, we ensure the model does not systematically under- or over-forecast, providing a balanced profile for downstream risk-valuation models.
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{outputs/task1_correlation_heatmap.png}
+    \caption{Feature correlation matrix: Solar radiation (0.556) dominates net energy variance.}
+\end{figure}
+
+\subsection{Forecasting Implementation Logic \& Occam's Razor}
+The implementation is structured to facilitate seamless model replacement and rigorous unit testing. During development, we navigated a classic quantitative trade-off between model expressiveness and out-of-sample robustness:
+\begin{itemize}
+    \item \textbf{Heteroskedasticity \& Normalization}: According to our distribution analysis, Pool 0 operates at an amplitude $>20\times$ larger than Pool 1 ($\sigma_0 \approx 2968$ vs. $\sigma_1 \approx 145$). In a global MAE optimization, this creates a $400\times$ variance distortion. To counteract this, we engineered the \texttt{PoolNormalizedLightGBMForecaster}, which applies a per-pool Z-score transformation ($\hat{y}_{p,t} = (y_{p,t} - \mu_p) / \sigma_p$) to stabilize the gradient-boosting loss surface.
+    \item \textbf{Lag Feature Strategy}: The feature set incorporates autoregressive lags of $\{t-24, t-48, t-168\}$ hours. We explicitly reject the use of $t-1$ lags for near-term forecasting to avoid over-reliance on simple autocorrelation, forcing the model to extract signal from exogenous meteorological drivers (where solar radiation dominates with a $0.556$ correlation coefficient).
+    \item \textbf{The Linear vs. Non-Linear Paradox}: While the normalized LightGBM demonstrated superior stability across different seasonal regimes, our strictly chronological tail-split validation selected the \textbf{Ridge Linear} model as the final champion. This outcome acts as a powerful quantitative razor: in the immediate period preceding the test set, the linear regularization of standardized features generalized better than the non-linear tree splits. We strictly adhered to the pre-defined selection protocol and deployed the Ridge model for the final test set, achieving an MAE of 186.33.
+\end{itemize}
+
+\subsection{Performance Attribution Analysis}
+We quantify the model's error contribution using a per-pool attribution metric. By aligning the $N=50,694$ test set predictions with metadata, we decompose the Mean Absolute Error:
+\begin{equation}
+MAE_{pool} = \frac{1}{N_{pool}} \sum_{i \in \text{pool}} |y_i - \hat{y}_i|
+\end{equation}
+This decomposition reveals that despite the robust overall performance, localized predictive failures are heavily idiosyncratic. High MAE in specific pools is directly proportional to their absolute capacity scale rather than systemic pipeline failures, validating our ongoing research into multi-objective scaling mechanisms.
+
+%%%%%%%%%%%%%% Task 2 report
+\section{Quantitative Methodology: Optimization (Task 2)}
+The arbitrage strategy maximizes revenue by solving daily constrained mathematical programs, utilizing specific solvers based on round-trip efficiency ($\eta$).
+
+\subsection{Mathematical Formulation}
+For a battery with capacity $E_{\max}$, maximum power $P_{\max}$, and round-trip efficiency $\eta$, we define the daily optimization problem over $T$ hourly intervals to maximize cashflow against wholesale prices $P_t$:
+\begin{equation}
+\max_{c_t, d_t, S_t} \sum_{t=0}^{T-1} (d_t - c_t) \cdot P_t 
+\end{equation}
+Subject to the physical energy balance dynamics:
+\begin{equation}
+S_t = S_{t-1} + \eta \cdot c_t - \frac{1}{\eta} \cdot d_t, \quad \forall t \in \{0, \dots, T-1\}
+\end{equation}
+And the operational bounds and boundary conditions:
+\begin{equation}
+0 \le c_t \le P_{\max}, \quad 0 \le d_t \le P_{\max}, \quad 0 \le S_t \le E_{\max}, \quad S_{T-1} = 0
+\end{equation}
+
+\subsection{Dual-Solver Strategy: LP vs. MILP}
+\begin{itemize}
+    \item \textbf{LP Approach ($\eta=1.0$)}: When efficiency is ideal, the objective function is purely linear. We introduce a vanishingly small throughput penalty $\epsilon = 10^{-6}$ to break the degeneracy between "do nothing" and "simultaneous charge/discharge," ensuring the solver favors economically neutral states.
+    \item \textbf{MILP Approach ($\eta < 1.0$)}: At lower efficiency, "virtual cycling" during negative price hours becomes spuriously profitable. We introduce binary commitment variables $u_t \in \{0, 1\}$ where $c_t \le P_{\max} \cdot u_t$ and $d_t \le P_{\max} \cdot (1 - u_t)$. This structurally forbids simultaneous action, ensuring the solution remains physically and economically sound.
+\end{itemize}
+
+\subsection{Performance Analysis \& Micro-Structural Insights}
+Our results highlight the non-linear impacts of scale and thermodynamic efficiency on arbitrage behavior:
+\begin{itemize}
+    \item \textbf{Capacity Upscaling (Sub-linear Returns)}: Doubling the energy capacity (1MWh to 2MWh) while holding power constant (1MW) effectively changes the system from a 1C to a 0.5C battery. This yields a \textbf{69.3\%} revenue uplift rather than a 100\% linear increase. The optimizer is forced to capture the \textit{next best} (and therefore narrower) price spreads, confirming diminishing marginal returns per added MWh of capacity.
+    \item \textbf{Efficiency Sensitivity (The Volume Collapse)}: The transition from a 100\% to a 90\% Round-Trip Efficiency (RTE) results in a severe \textbf{31.1\%} revenue reduction. Data from the hourly operational profiles reveals this is not merely a volumetric energy loss. At 100\% RTE, the system cycles on average \textbf{3.82 times per day}; at 90\% RTE, the optimizer shrinks the feasible trading space (abandoning marginal price spreads that no longer overcome the 19\% thermodynamic hurdle), causing daily throughput to collapse to \textbf{2.19 cycles per day}. The revenue erosion is a compound effect of lower margins and a \textbf{42\% drop in trade frequency}.
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.48\textwidth}
+        \includegraphics[width=\textwidth]{outputs/task2_1MW_1MWh_hourly_profile.png}
+        \caption{Hourly power profile.}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \includegraphics[width=\textwidth]{outputs/task2_1MW_1MWh_monthly_revenue.png}
+        \caption{Monthly revenue stability.}
+    \end{minipage}
+\end{figure}
+
+
+\subsection{Visualizing the Arbitrage Strategy (Single-Day Execution)}
+To empirically validate the solver's adherence to the defined constraints, we examine a single-day execution profile. As demonstrated in Figure \ref{fig:example_day}, the optimizer successfully identifies and executes upon the most profitable price spreads within the 24-hour window. Crucially, the State of Charge (SoC) trajectory confirms the strict enforcement of the terminal boundary condition ($S_{T-1} = 0$), ensuring no inventory is carried over across local midnight boundaries.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.85\textwidth]{outputs/task2_1MW_1MWh_example_day.png}
+    \caption{Single-day execution profile for the 1MW/1MWh baseline. The system charges during localized price minima and discharges at daily peaks, strictly exhausting inventory by the end of the market day.}
+    \label{fig:example_day}
+\end{figure}
+
+%%%%%%%%%%%%%% Task 2 report End
+\section{Conclusion and Future Engineering Roadmap}
+The deployed pipeline demonstrates a robust, audit-ready architecture for energy forecasting and storage optimization. Our findings underscore that:
+\begin{itemize}
+    \item \textbf{Model Rigor}: Chronological validation and per-pool normalization are essential for handling the non-stationarity and heteroskedasticity inherent in energy time series data.
+    \item \textbf{Numerical Stability}: Switching from LP to MILP solvers for non-ideal RTE ($\eta < 1.0$) is a mandatory computational requirement to eliminate structurally flawed arbitrage loops.
+\end{itemize}
+\textbf{Future Roadmap}: To transition this from a challenge deliverable to a production-ready quant system, we propose implementing a \textit{Rolling Horizon Optimizer} to resolve the inter-day fragmentation risk (as identified in \S\ref{sec:limits_task2}), and integrating a data-driven battery degradation cost model directly into the objective function to reflect true economic NPV.
+
+\appendix
+\section{Supplementary Operational Profiles}
+
+This appendix provides the execution charts for the capacity upscaling (2MWh) and efficiency sensitivity (90\% RTE) scenarios discussed in Section 6.4.
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.48\textwidth}
+        \includegraphics[width=\textwidth]{outputs/task2_1MW_2MWh_hourly_profile.png}
+        \caption{1MW/2MWh: Extended capacity changes the operational profile, forcing the model to capture narrower price spreads.}
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \includegraphics[width=\textwidth]{outputs/task2_1MW_1MWh_eta90_hourly_profile.png}
+        \caption{1MW/1MWh (90\% RTE): Transaction volume collapse. The MILP solver structurally abandons marginal spreads that fail to clear the thermodynamic efficiency hurdle.}
+    \end{minipage}
+\end{figure}
+
+\end{document}

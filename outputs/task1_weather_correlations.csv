@@ -1,0 +1,13 @@
+,corr_with_net_energy
+surface_solar_radiation_downwards,0.5564923581939015
+direct_solar_radiation,0.5214673218377177
+temperature,0.3295883401351151
+cloudcover_low,-0.2614693798094344
+dewpoint,0.22551864560676801
+cloudcover_total,-0.2025157772800198
+cloudcover_mid,-0.1406630667586732
+snowfall,-0.12885095717658845
+cloudcover_high,-0.08271893220496454
+total_precipitation,-0.06006475226127951
+10_metre_v_wind_component,-0.05342970843741186
+10_metre_u_wind_component,0.03268086602824007
